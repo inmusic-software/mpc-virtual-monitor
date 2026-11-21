@@ -4,8 +4,9 @@
 #
 #   ./build.sh [path to an unzipped SDK, or an SDK .zip]
 #
-# Default SDK: the newest zip in ../builds/remote-screen-sdk-release/dist/.
-# Output: build/MPC Virtual Display.app (universal, macOS 13+).
+# Default SDK: the newest zip in ../../builds/remote-screen-sdk-release/dist/
+# (beside this repository's checkout).
+# Output: macos/build/MPC Virtual Display.app (universal, macOS 13+).
 #
 # Environment:
 #   CODESIGN_IDENTITY  Sign with this identity (default: ad-hoc "-"). With an
@@ -23,8 +24,8 @@ SDK="${1:-}"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
 if [[ -z "$SDK" ]]; then
-    SDK="$(ls -t "$HERE"/../builds/remote-screen-sdk-release/dist/inmusic-remote-screen-sdk-*.zip 2>/dev/null | head -1 || true)"
-    [[ -n "$SDK" ]] || fail "No SDK given and none found in ../builds/remote-screen-sdk-release/dist"
+    SDK="$(ls -t "$HERE"/../../builds/remote-screen-sdk-release/dist/inmusic-remote-screen-sdk-*.zip 2>/dev/null | head -1 || true)"
+    [[ -n "$SDK" ]] || fail "No SDK given and none found in ../../builds/remote-screen-sdk-release/dist"
 fi
 
 if [[ "$SDK" == *.zip ]]; then

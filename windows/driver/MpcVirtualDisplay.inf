@@ -1,0 +1,85 @@
+;===============================================================================
+; MpcVirtualDisplay.inf
+; Copyright 2026 inMusic Brands. All rights reserved.
+;
+; MPC Virtual Display: an IddCx indirect display driver (UMDF 2). It binds to a
+; root-enumerated device (Root\MpcVirtualDisplay) that the MPC Virtual Display
+; app creates when the user chooses "Install Display Driver...".
+;
+; DriverVer is set by stampinf (see ..\build.ps1).
+;===============================================================================
+
+[Version]
+PnpLockdown = 1
+Signature   = "$Windows NT$"
+Class       = Display
+ClassGUID   = {4D36E968-E325-11CE-BFC1-08002BE10318}
+ClassVer    = 2.0
+Provider    = %ManufacturerName%
+CatalogFile = MpcVirtualDisplay.cat
+DriverVer   = 01/01/2026,0.1.0.0
+
+[Manufacturer]
+%ManufacturerName% = Standard,NT$ARCH$.10.0...17763
+
+[Standard.NT$ARCH$.10.0...17763]
+%DeviceName% = MpcVirtualDisplay_Install, Root\MpcVirtualDisplay
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+MpcVirtualDisplay.dll = 1
+
+[DestinationDirs]
+MpcVirtualDisplay_CopyFiles = 13 ; Run from the driver store
+
+[MpcVirtualDisplay_CopyFiles]
+MpcVirtualDisplay.dll
+
+;-------------------------------------------------------------------------------
+; Device
+
+[MpcVirtualDisplay_Install.NT]
+CopyFiles = MpcVirtualDisplay_CopyFiles
+
+[MpcVirtualDisplay_Install.NT.HW]
+AddReg = MpcVirtualDisplay_HardwareSettings
+
+[MpcVirtualDisplay_HardwareSettings]
+HKR,,         "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
+HKR, "WUDF",  "DeviceGroupId", %REG_SZ%,       "MpcVirtualDisplayGroup"
+; The app runs as the signed-in (non-administrator) user and opens the device
+; to add and remove the monitor: SYSTEM and Administrators get full access,
+; interactive users read/write.
+HKR,,         "Security",,     "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+
+[MpcVirtualDisplay_Install.NT.Services]
+AddService = WUDFRd, 0x000001fa, WUDFRd_ServiceInstall
+
+[MpcVirtualDisplay_Install.NT.Wdf]
+UmdfService      = MpcVirtualDisplay, MpcVirtualDisplay_UmdfInstall
+UmdfServiceOrder = MpcVirtualDisplay
+
+[MpcVirtualDisplay_UmdfInstall]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary      = %13%\MpcVirtualDisplay.dll
+UmdfExtensions     = IddCx0102
+
+[WUDFRd_ServiceInstall]
+DisplayName   = %WudfRdDisplayName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+;-------------------------------------------------------------------------------
+
+[Strings]
+ManufacturerName  = "inMusic Brands"
+DiskName          = "MPC Virtual Display Installation Disk"
+DeviceName        = "MPC Virtual Display"
+WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"
+
+REG_MULTI_SZ = 0x00010000
+REG_SZ       = 0x00000000

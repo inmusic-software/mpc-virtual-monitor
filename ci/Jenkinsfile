@@ -1,0 +1,233 @@
+#!/usr/bin/env groovy
+
+// Builds MPC Virtual Display for macOS and Windows, in parallel, against a
+// Remote Screen SDK release zip, and archives one zip per platform.
+//
+//   SDK      Copied (Copy Artifact plugin) from the job that builds the SDK,
+//            ACVS build/Jenkins/RemoteScreenSDK.jenkinsfile. The Windows
+//            build needs an SDK zip built with BUILD_WINDOWS ticked.
+//   macOS    macos/build.sh -> "MPC Virtual Display.app", zipped.
+//   Windows  windows/build.ps1 -> app + IddCx display driver, zipped. Needs
+//            Visual Studio 2022 and the Windows Driver Kit on the node.
+//
+// Job setup: "Pipeline script from SCM" pointing at this repository, script
+// path ci/Jenkinsfile. See "Continuous integration" in README.md.
+
+def daysToKeepBuilds = env.DAYS_TO_KEEP_BUILDS != null ? env.DAYS_TO_KEEP_BUILDS : '90'
+
+// As used by the Remote Screen SDK job.
+def windowsCertThumbprint = '6e8a5650903a4cb3974f674a2363bcfb213725ee'
+def macCodesignIdentity   = 'Developer ID Application: inMusic LLC'
+
+@NonCPS
+def getXCodeVersionChoices() {
+    def choices = ['16.2', '15.2', '13.1']
+    def defaultXCodeVersion = (env.DEFAULT_XCODE_VERSION) != null ? env.DEFAULT_XCODE_VERSION : choices[0]
+
+    if (choices.contains(defaultXCodeVersion)) {
+        choices.remove(defaultXCodeVersion)
+        choices.add(0, defaultXCodeVersion)
+    }
+    return choices
+}
+
+// Copies the SDK zip into ./sdk.
+def fetchSdk() {
+    dir('sdk') {
+        deleteDir()
+    }
+    copyArtifacts(
+        projectName: params.SDK_JOB,
+        selector: params.SDK_BUILD?.trim() ? specific(params.SDK_BUILD.trim()) : lastSuccessful(),
+        filter: '**/inmusic-remote-screen-sdk-*.zip',
+        target: 'sdk',
+        flatten: true,
+        fingerprintArtifacts: true
+    )
+}
+
+pipeline
+{
+    parameters {
+        string(
+            name: 'SDK_JOB',
+            defaultValue: 'RemoteScreenSDK',
+            description: 'The Jenkins job that builds the Remote Screen SDK (its zip is copied from there)'
+        )
+
+        string(
+            name: 'SDK_BUILD',
+            defaultValue: '',
+            description: 'Build number of SDK_JOB to use. Empty: its last successful build.'
+        )
+
+        booleanParam(
+            name: 'BUILD_MAC',
+            defaultValue: true,
+            description: 'Build the macOS app'
+        )
+
+        booleanParam(
+            name: 'BUILD_WINDOWS',
+            defaultValue: true,
+            description: 'Build the Windows app and display driver (needs an SDK built with Windows libraries)'
+        )
+
+        booleanParam(
+            name: 'DO_CODESIGN',
+            defaultValue: false,
+            description: 'Sign with the inMusic certificates (macOS: Developer ID; Windows: app, driver DLL and catalog). ' +
+                         'Unticked, the Windows driver is test-signed. Either way the Windows driver still needs ' +
+                         'Microsoft attestation signing to load outside test-signing mode.'
+        )
+
+        choice(
+            name: 'XCODE_VERSION',
+            choices: getXCodeVersionChoices(),
+            description: 'Xcode version to use'
+        )
+
+        string(
+            name: 'WINDOWS_LABEL',
+            defaultValue: 'cam-windows',
+            description: 'Node label for the Windows build (needs Visual Studio 2022 and the WDK)'
+        )
+
+        booleanParam(
+            name: 'NOTIFY_BUILD_FAILURES',
+            defaultValue: false,
+            description: 'Email the recipients below about build failures'
+        )
+
+        string(
+            name: 'NOTIFICATION_EMAIL_RECIPIENTS',
+            defaultValue: '',
+            description: 'When NOTIFY_BUILD_FAILURES is true, Jenkins emails these recipients about build failures'
+        )
+    }
+
+    agent none
+
+    options {
+        timestamps()
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(daysToKeepStr: daysToKeepBuilds, artifactNumToKeepStr: '20'))
+    }
+
+    stages {
+        stage('Build') {
+            parallel {
+                stage('macOS') {
+                    when {
+                        expression { params.BUILD_MAC }
+                    }
+
+                    agent {
+                        node {
+                            label "cam-mac && xcode_${params.XCODE_VERSION}"
+                        }
+                    }
+
+                    environment {
+                        DEVELOPER_DIR = "/opt/xcode/Xcode_${params.XCODE_VERSION}/Xcode.app/Contents/Developer"
+                    }
+
+                    steps {
+                        fetchSdk()
+
+                        sh(script: """
+                            set -e
+                            rm -rf dist macos/build
+                            if [ "${params.DO_CODESIGN}" = "true" ]; then
+                                export CODESIGN_IDENTITY="${macCodesignIdentity}"
+                            fi
+
+                            SDK_ZIP="\$(ls sdk/inmusic-remote-screen-sdk-*.zip | head -1)"
+                            macos/build.sh "\$SDK_ZIP"
+
+                            VERSION="\$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' macos/resources/Info.plist)"
+                            COMMIT="\$(git rev-parse --short HEAD)"
+                            mkdir -p dist
+                            ditto -c -k --keepParent --norsrc "macos/build/MPC Virtual Display.app" \\
+                                "dist/MPC-Virtual-Display-\$VERSION.\$BUILD_NUMBER-\$COMMIT-macOS.zip"
+                        """)
+
+                        archiveArtifacts(artifacts: 'dist/*.zip', fingerprint: true)
+                    }
+                }
+
+                stage('Windows') {
+                    when {
+                        expression { params.BUILD_WINDOWS }
+                    }
+
+                    agent {
+                        node {
+                            label params.WINDOWS_LABEL
+                        }
+                    }
+
+                    steps {
+                        fetchSdk()
+
+                        bat(script: """
+                            setlocal
+
+                            :: Visual Studio x64 environment (CMake, MSVC, MSBuild), as the SDK job does.
+                            set VSWHERE="%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe"
+                            for /f "usebackq delims=" %%i in (`%VSWHERE% -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set MSVS_DIR=%%i
+                            if not defined MSVS_DIR (
+                                echo Visual Studio with the x64 C++ tools was not found
+                                exit /b 1
+                            )
+                            call "%MSVS_DIR%\\VC\\Auxiliary\\Build\\vcvars64.bat" || exit /b 1
+
+                            set SIGN_ARGS=
+                            if "${params.DO_CODESIGN}"=="true" (
+                                :: SIGNTOOLPATH is set in each node's Jenkins configuration.
+                                if not defined SIGNTOOLPATH (
+                                    echo SIGNTOOLPATH is not defined on this node
+                                    exit /b 1
+                                )
+                                set SIGN_ARGS=-CertThumbprint ${windowsCertThumbprint}
+                            )
+
+                            set SDK_ZIP=
+                            for %%f in (sdk\\inmusic-remote-screen-sdk-*.zip) do set SDK_ZIP=%%f
+                            if not defined SDK_ZIP (
+                                echo No SDK zip was copied from ${params.SDK_JOB}
+                                exit /b 1
+                            )
+
+                            if exist dist rmdir /s /q dist
+                            powershell -NoProfile -ExecutionPolicy Bypass -File windows\\build.ps1 -Sdk "%SDK_ZIP%" -OutDir "%WORKSPACE%\\dist" -BuildNumber %BUILD_NUMBER% %SIGN_ARGS% || exit /b 1
+                        """)
+
+                        archiveArtifacts(artifacts: 'dist/*.zip', fingerprint: true)
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            script {
+                if (params.NOTIFY_BUILD_FAILURES && params.NOTIFICATION_EMAIL_RECIPIENTS) {
+                    emailext(
+                        to: params.NOTIFICATION_EMAIL_RECIPIENTS,
+                        recipientProviders: [culprits()],
+                        subject: "Jenkins build failed: ${env.JOB_NAME} ${env.BUILD_DISPLAY_NAME}",
+                        body: """
+MPC Virtual Display build failed.
+
+${env.BUILD_URL}
+
+\${BUILD_LOG, maxLines=100, escapeHtml=false}
+                        """,
+                    )
+                }
+            }
+        }
+    }
+}
