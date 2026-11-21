@@ -24,7 +24,14 @@
 /// Whether touches drive the mouse (default YES).
 @property (nonatomic) BOOL touchControlsMouse;
 
+/// The connected device's product name, or nil when none is connected. Main thread.
+@property (readonly, copy) NSString *connectedDeviceName;
+
 - (BOOL)start:(NSError **)error;
 - (void)stop;
+
+/// Asks the connected device to leave controller mode and restart in standalone
+/// mode. It detaches shortly afterwards. Main thread.
+- (BOOL)restartStandalone:(NSError **)error;
 
 @end

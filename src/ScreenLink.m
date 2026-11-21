@@ -149,6 +149,42 @@ static const int32_t kFramesPerSecond = 30;
     _context = NULL;
 }
 
+#pragma mark - Device control
+
+- (NSString *)connectedDeviceName
+{
+    os_unfair_lock_lock(&_lock);
+    const BOOL connected = _device && _connected;
+    os_unfair_lock_unlock(&_lock);
+    return connected ? [NSString stringWithUTF8String:_info.product_name] : nil;
+}
+
+- (BOOL)restartStandalone:(NSError **)error
+{
+    os_unfair_lock_lock(&_lock);
+    irs_device *device = _connected ? _device : NULL;
+    os_unfair_lock_unlock(&_lock);
+
+    // The device pointer is only cleared (and closed) on the main thread, so it
+    // stays valid for this call.
+    const irs_result result = device ? irs_device_restart_standalone(device) : IRS_ERROR_NOT_CONNECTED;
+    if (result != IRS_OK)
+    {
+        if (error)
+            *error = [NSError errorWithDomain:@"ScreenLink"
+                                         code:result
+                                     userInfo:@{
+                                         NSLocalizedDescriptionKey :
+                                             [NSString stringWithUTF8String:irs_result_string(result)]
+                                     }];
+        return NO;
+    }
+
+    [self setStatusText:[NSString stringWithFormat:@"%s: switching to standalone mode...",
+                                                   _info.product_name]];
+    return YES;
+}
+
 #pragma mark - SDK events
 
 - (void)eventLoop

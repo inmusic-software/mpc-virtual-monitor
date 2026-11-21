@@ -14,7 +14,7 @@
 
 #include <inmusic/remote_screen.h>
 
-@interface AppDelegate : NSObject <NSApplicationDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuItemValidation>
 @end
 
 @implementation AppDelegate
@@ -22,6 +22,7 @@
     NSStatusItem *_statusItem;
     NSMenuItem *_statusLine;
     NSMenuItem *_touchItem;
+    NSMenuItem *_standaloneItem;
     ScreenLink *_link;
 }
 
@@ -86,6 +87,15 @@
 
     [menu addItem:NSMenuItem.separatorItem];
 
+    // Enabled only while a device is connected (see validateMenuItem:).
+    _standaloneItem = [[NSMenuItem alloc] initWithTitle:@"Switch to Standalone Mode"
+                                                 action:@selector(restartStandalone:)
+                                          keyEquivalent:@""];
+    _standaloneItem.target = self;
+    [menu addItem:_standaloneItem];
+
+    [menu addItem:NSMenuItem.separatorItem];
+
     NSMenuItem *about = [[NSMenuItem alloc]
         initWithTitle:[NSString stringWithFormat:@"Remote Screen SDK %s", irs_get_version_string()]
                action:nil
@@ -110,6 +120,30 @@
     _link.touchControlsMouse = on;
     if (on)
         [self requestAccessibility];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+    if (item == _standaloneItem)
+    {
+        NSString *name = _link.connectedDeviceName;
+        item.title = name ? [NSString stringWithFormat:@"Switch %@ to Standalone Mode", name]
+                          : @"Switch to Standalone Mode";
+        return name != nil;
+    }
+    return YES;
+}
+
+- (void)restartStandalone:(id)sender
+{
+    NSError *error = nil;
+    if (![_link restartStandalone:&error])
+    {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Could not switch to standalone mode";
+        alert.informativeText = error.localizedDescription;
+        [alert runModal];
+    }
 }
 
 - (void)openDisplaySettings:(id)sender
