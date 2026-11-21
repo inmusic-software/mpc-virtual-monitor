@@ -17,14 +17,28 @@
          otherwise        signs the driver with a self-signed TEST certificate
                           (created once in CurrentUser\My) and puts its .cer
                           in the package, for machines in test-signing mode
-       Either way, Windows 10/11 only loads the driver normally once Microsoft
-       has signed it (attestation signing); see the README.
-    4. Zip: <OutDir>\MPC-Virtual-Display-<version>-Windows.zip
+    4. Microsoft driver signing: Windows 10/11 only loads the driver normally
+       once Microsoft has signed it (attestation signing). With
+       -CertThumbprint this makes the signed CAB to submit to Microsoft;
+       -SignedDriver then packages the driver Microsoft sends back. Submitting
+       is manual for now; see "MICROSOFT DRIVER SIGNING" below and the README.
+    5. Zip:       <OutDir>\MPC-Virtual-Display-<version>-<commit>-Windows.zip
+    6. Installer: <OutDir>\MPC-Virtual-Display-<version>-<commit>-Windows-Setup.exe
+                  (Inno Setup 6; installer\MpcVirtualDisplay.iss)
 
 .PARAMETER Sdk
     A Remote Screen SDK release zip or unzipped folder, with Windows libraries
     (not a "-macos-only" one). Default: the newest zip in
     ..\..\builds\remote-screen-sdk-release\dist (beside this repository).
+
+.PARAMETER SignedDriver
+    The Microsoft-signed driver package downloaded from Partner Center (its zip,
+    or a folder) for this driver version. Its INF, DLL and catalog replace the
+    ones just built, and the package then needs no test certificate.
+
+.PARAMETER Installer
+    Auto (default): build the installer if Inno Setup 6 is installed, else warn.
+    Yes: Inno Setup is required (Jenkins). No: no installer.
 #>
 param(
     [string]$Sdk,
@@ -32,6 +46,8 @@ param(
     [ValidateSet('Release', 'Debug')][string]$Configuration = 'Release',
     [string]$BuildNumber = '0',
     [string]$CertThumbprint,
+    [string]$SignedDriver,
+    [ValidateSet('Auto', 'Yes', 'No')][string]$Installer = 'Auto',
     [switch]$SkipDriver
 )
 
@@ -67,12 +83,27 @@ function Find-KitTool([string]$Name, [string]$Arch = 'x64') {
     return $found.FullName
 }
 
+# ISCC.exe (Inno Setup 6), or $null.
+function Find-Iscc {
+    $candidates = @()
+    if ($env:INNO_DIR) { $candidates += Join-Path $env:INNO_DIR 'ISCC.exe' }
+    $candidates += Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+    $candidates += Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'
+    foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
 function Find-SignTool {
     if ($env:SIGNTOOLPATH -and (Test-Path (Join-Path $env:SIGNTOOLPATH 'signtool.exe'))) {
         return Join-Path $env:SIGNTOOLPATH 'signtool.exe'
     }
     return Find-KitTool 'signtool.exe'
 }
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
 
 #-------------------------------------------------------------------------------
 Banner 'Remote Screen SDK'
@@ -174,6 +205,153 @@ if (-not $SkipDriver) {
     Invoke-Native $SignTool ($SignArgs + @((Join-Path $DriverStage 'MpcVirtualDisplay.dll')))
     Invoke-Native (Find-KitTool 'Inf2Cat.exe' 'x86') @("/driver:$DriverStage", '/os:10_X64', '/uselocaltime')
     Invoke-Native $SignTool ($SignArgs + @((Join-Path $DriverStage 'MpcVirtualDisplay.cat')))
+
+    #===========================================================================
+    # MICROSOFT DRIVER SIGNING (attestation)  <-- the step still to finish
+    #
+    # Our signature (above) is not enough: 64-bit Windows 10/11 only loads the
+    # driver, outside test-signing mode, once Microsoft has signed it. For a
+    # driver like this one (no hardware, no WHQL tests) that is "attestation
+    # signing", through the inMusic Partner Center (hardware dashboard) account:
+    #
+    #   a. Put the driver package (INF, DLL, catalog, signed by us) in a CAB and
+    #      sign the CAB with the inMusic EV certificate, which must be registered
+    #      with the Partner Center account.            Done below (-CertThumbprint).
+    #   b. Submit the CAB to Partner Center for "attestation" signing.
+    #   c. Wait for Microsoft (minutes to hours) and download the signed package.
+    #   d. Package Microsoft's files instead of ours.  Done below (-SignedDriver).
+    #
+    # Today b and c are manual: take the CAB from the build's artifacts, submit
+    # it in Partner Center (Hardware > Submit new hardware; requested signature:
+    # Windows 10 and 11 x64), download the signed zip, and build again with
+    # -SignedDriver <that zip>. Microsoft's signature covers exactly the files
+    # submitted, so re-submit whenever the driver (or its INF version) changes.
+    #
+    # The commented-out code after the CAB automates b and c with the Partner
+    # Center hardware dashboard API. It is a scaffold, not tested: check it
+    # against Microsoft's "Hardware dashboard API" documentation, fill in the
+    # TODOs, and provide the credentials (an Azure AD application added to the
+    # Partner Center account with the Manager role; on Jenkins, through
+    # withCredentials, never in the job configuration).
+    #===========================================================================
+
+    $Cab = $null
+    if ($CertThumbprint -and -not $SignedDriver) {
+        Banner 'Driver CAB for Microsoft attestation signing'
+
+        $Cab = Join-Path $OutDir "MPC-Virtual-Display-$Version-Driver.cab"
+        $Ddf = Join-Path $Build 'driver.ddf'
+        $lines = @(
+            '.OPTION EXPLICIT'
+            '.Set CabinetFileCountThreshold=0'
+            '.Set FolderFileCountThreshold=0'
+            '.Set FolderSizeThreshold=0'
+            '.Set MaxCabinetSize=0'
+            '.Set MaxDiskFileCount=0'
+            '.Set MaxDiskSize=0'
+            '.Set CompressionType=MSZIP'
+            '.Set Cabinet=on'
+            '.Set Compress=on'
+            '.Set InfFileName=NUL'
+            '.Set RptFileName=NUL'
+            ".Set CabinetNameTemplate=$([IO.Path]::GetFileName($Cab))"
+            ".Set DiskDirectoryTemplate=`"$OutDir`""
+            # Partner Center wants each driver in its own folder in the CAB.
+            '.Set DestinationDir=MpcVirtualDisplay'
+        )
+        foreach ($f in 'MpcVirtualDisplay.inf', 'MpcVirtualDisplay.dll', 'MpcVirtualDisplay.cat') {
+            $lines += "`"$(Join-Path $DriverStage $f)`""
+        }
+        Set-Content -Path $Ddf -Value $lines -Encoding Ascii
+        Invoke-Native makecab.exe @('/F', $Ddf)
+        Invoke-Native $SignTool ($SignArgs + @($Cab))
+        Write-Host "Submit to Partner Center for attestation signing: $Cab"
+
+        # ---- b and c: Partner Center submission (scaffold; not enabled) ---------
+        #
+        # if ($env:PARTNER_CENTER_CLIENT_ID) {
+        #     Banner 'Microsoft attestation signing (Partner Center)'
+        #
+        #     function Get-PartnerCenterHeaders {
+        #         # Tokens last about an hour: call again while polling.
+        #         $token = (Invoke-RestMethod -Method Post `
+        #             -Uri "https://login.microsoftonline.com/$($env:PARTNER_CENTER_TENANT_ID)/oauth2/token" `
+        #             -Body @{
+        #                 grant_type    = 'client_credentials'
+        #                 client_id     = $env:PARTNER_CENTER_CLIENT_ID
+        #                 client_secret = $env:PARTNER_CENTER_CLIENT_SECRET
+        #                 resource      = 'https://manage.devcenter.microsoft.com'
+        #             }).access_token
+        #         return @{ Authorization = "Bearer $token" }
+        #     }
+        #     $api = 'https://manage.devcenter.microsoft.com/v2.0/my/hardware'
+        #
+        #     # 1. A product for this driver version.
+        #     $product = Invoke-RestMethod -Method Post -Uri "$api/products" -Headers (Get-PartnerCenterHeaders) `
+        #         -ContentType 'application/json' -Body (@{
+        #             productName         = "MPC Virtual Display $Version"
+        #             testHarness         = 'Attestation'
+        #             announcementDate    = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        #             deviceType          = 'internalExternal'
+        #             firmwareVersion     = '0'
+        #             isTestSign          = $false
+        #             isFlightSign        = $false
+        #             # TODO: the signature names Partner Center lists for Windows 10 (1809+) and 11, x64.
+        #             requestedSignatures = @('WINDOWS_v100_X64_RS5_FULL')
+        #         } | ConvertTo-Json)
+        #
+        #     # 2. A submission: upload the CAB to the URL it gives, then commit it.
+        #     $submission = Invoke-RestMethod -Method Post -Uri "$api/products/$($product.id)/submissions" `
+        #         -Headers (Get-PartnerCenterHeaders) -ContentType 'application/json' `
+        #         -Body (@{ name = "MPC Virtual Display $Version"; type = 'initial' } | ConvertTo-Json)
+        #     $uploadUrl = ($submission.downloads.items | Where-Object { $_.type -eq 'initialPackage' }).url
+        #     Invoke-RestMethod -Method Put -Uri $uploadUrl -InFile $Cab -Headers @{ 'x-ms-blob-type' = 'BlockBlob' }
+        #     Invoke-RestMethod -Method Post -Uri "$api/products/$($product.id)/submissions/$($submission.id)/commit" `
+        #         -Headers (Get-PartnerCenterHeaders)
+        #
+        #     # 3. Wait for Microsoft to sign it.
+        #     $deadline = (Get-Date).AddHours(3)
+        #     do {
+        #         if ((Get-Date) -gt $deadline) { throw 'Partner Center signing did not finish in time' }
+        #         Start-Sleep -Seconds 120
+        #         $submission = Invoke-RestMethod -Headers (Get-PartnerCenterHeaders) `
+        #             -Uri "$api/products/$($product.id)/submissions/$($submission.id)"
+        #         $status = $submission.workflowStatus
+        #         Write-Host "Partner Center: $($status.currentStep) / $($status.state)"
+        #         if ($status.state -eq 'failed') { throw "Partner Center signing failed: $($status.messages -join '; ')" }
+        #     } until ($status.currentStep -eq 'finalizeIngestion' -and $status.state -eq 'completed')
+        #
+        #     # 4. Download the signed package; step d below packages it.
+        #     $signedUrl = ($submission.downloads.items | Where-Object { $_.type -eq 'signedPackage' }).url
+        #     $SignedDriver = Join-Path $Build 'driver-microsoft-signed.zip'
+        #     Invoke-WebRequest -Uri $signedUrl -OutFile $SignedDriver
+        # }
+    }
+
+    # ---- d: package the Microsoft-signed driver -------------------------------
+    if ($SignedDriver) {
+        Banner "Using the Microsoft-signed driver: $SignedDriver"
+
+        $signedDir = $SignedDriver
+        if ($SignedDriver -like '*.zip') {
+            $signedDir = Join-Path $Build 'driver-microsoft-signed'
+            if (Test-Path $signedDir) { Remove-Item -Recurse -Force $signedDir }
+            Expand-Archive -Path $SignedDriver -DestinationPath $signedDir
+        }
+        $signedInf = Get-ChildItem -Path $signedDir -Filter 'MpcVirtualDisplay.inf' -Recurse | Select-Object -First 1
+        if (-not $signedInf) { throw "No MpcVirtualDisplay.inf in $SignedDriver" }
+        foreach ($f in 'MpcVirtualDisplay.inf', 'MpcVirtualDisplay.dll', 'MpcVirtualDisplay.cat') {
+            $p = Join-Path $signedInf.DirectoryName $f
+            if (-not (Test-Path $p)) { throw "$f is missing from $SignedDriver" }
+            Copy-Item -Force $p $DriverStage
+        }
+        $testCer = Join-Path $DriverStage 'MpcVirtualDisplayTest.cer'
+        if (Test-Path $testCer) { Remove-Item -Force $testCer }
+
+        $signedVersion = (Select-String -Path (Join-Path $DriverStage 'MpcVirtualDisplay.inf') -Pattern '^\s*DriverVer\s*=' |
+                          Select-Object -First 1).Line
+        Write-Host "Microsoft-signed driver: $signedVersion (this build: $Version)"
+    }
 }
 
 #-------------------------------------------------------------------------------
@@ -182,8 +360,30 @@ Banner 'Zipping'
 $Commit = ''
 try { $Commit = (& git -C $Here rev-parse --short HEAD 2>$null) } catch { }
 $Name = "MPC-Virtual-Display-$Version" + $(if ($Commit) { "-$Commit" } else { '' }) + '-Windows'
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Zip = Join-Path $OutDir "$Name.zip"
 if (Test-Path $Zip) { Remove-Item -Force $Zip }
 Compress-Archive -Path $Stage -DestinationPath $Zip
 Write-Host "Built: $Zip"
+
+#-------------------------------------------------------------------------------
+if ($Installer -ne 'No') {
+    Banner 'Installer'
+
+    $Iscc = Find-Iscc
+    if (-not $Iscc) {
+        if ($Installer -eq 'Yes') { throw 'Inno Setup 6 (ISCC.exe) not found. Install it, or set INNO_DIR.' }
+        Write-Warning 'Inno Setup 6 (ISCC.exe) not found: no installer. Install it, or set INNO_DIR.'
+    } else {
+        $IsccArgs = @("/DStageDir=$Stage", "/DAppVersion=$Version",
+                      "/DOutputDir=$OutDir", "/DOutputBaseFilename=$Name-Setup")
+        if ($CertThumbprint) {
+            # Signs the installer and its uninstaller. ISCC expands $q to a
+            # quote and $f to the file to sign.
+            $IsccArgs += '/DSign'
+            $IsccArgs += '/Smpcvd=$q' + $SignTool + '$q ' + ($SignArgs -join ' ') + ' $f'
+        }
+        $IsccArgs += Join-Path $Here 'installer\MpcVirtualDisplay.iss'
+        Invoke-Native $Iscc $IsccArgs
+        Write-Host "Built: $(Join-Path $OutDir "$Name-Setup.exe")"
+    }
+}

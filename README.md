@@ -103,14 +103,17 @@ The protocol between them is in [`windows/shared/MpcVirtualDisplayProtocol.h`](w
 ### Build
 
 Needs Visual Studio 2022 (C++ desktop workload), the **Windows Driver Kit** (WDK, with its Visual
-Studio extension), CMake 3.20+, and an SDK zip **with Windows libraries** (a `-macos-only` SDK zip
-cannot build the Windows app). From a "x64 Native Tools Command Prompt for VS 2022":
+Studio extension), CMake 3.20+, **Inno Setup 6** (for the installer), and an SDK zip **with Windows
+libraries** (a `-macos-only` SDK zip cannot build the Windows app). From a "x64 Native Tools Command Prompt for VS 2022":
 
 ```bat
 powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Sdk <path to SDK zip or folder>
 ```
 
-The output is `windows\build\dist\MPC-Virtual-Display-<version>-Windows.zip`, containing:
+The output, in `windows\build\dist`, is:
+
+* `MPC-Virtual-Display-<version>-<commit>-Windows-Setup.exe`: the installer (see below).
+* `MPC-Virtual-Display-<version>-<commit>-Windows.zip`: the same files, unpackaged:
 
 ```
 MPC-Virtual-Display-Windows\
@@ -120,9 +123,24 @@ MPC-Virtual-Display-Windows\
     driver\MpcVirtualDisplayTest.cer              (test-signed builds only)
 ```
 
-Options: `-CertThumbprint <sha1>` signs the app and driver with a certificate from the store
-(otherwise the driver is test-signed; see below), `-BuildNumber <n>`, `-Configuration Debug`,
+* `MPC-Virtual-Display-<version>-Driver.cab`: signed builds only; the driver package to submit
+  to Microsoft (see *Driver signing*).
+
+Options: `-CertThumbprint <sha1>` signs the app, driver and installer with a certificate from the
+store (otherwise the driver is test-signed; see below), `-SignedDriver <zip>` packages a
+Microsoft-signed driver instead of the one just built, `-Installer Yes|No` (by default the
+installer is built if Inno Setup is installed), `-BuildNumber <n>`, `-Configuration Debug`,
 `-SkipDriver` (app only, no WDK needed).
+
+### Installer
+
+[`windows/installer/MpcVirtualDisplay.iss`](windows/installer/MpcVirtualDisplay.iss) (Inno Setup).
+It installs the app to `Program Files\Akai Pro\MPC Virtual Display`, adds a Start menu shortcut
+(and, optionally, starts the app at sign-in), then installs the display driver by running
+`MpcVirtualDisplay.exe --install-driver --quiet`, the same code as the tray menu's *Install Display
+Driver...*. Uninstalling removes the driver first. Either may ask for a restart. In a test-signed
+build it also offers to trust the test certificate; test signing itself must still be turned on by
+hand (below).
 
 ### Driver signing
 
@@ -140,19 +158,28 @@ however it is signed by us. There are two ways to run it:
   ```
 
   then restart Windows. "Test Mode" shows on the desktop. Secure Boot must be off for test signing.
-* **Release (attestation signing).** Sign the package with the inMusic EV certificate
-  (`-CertThumbprint`, or `DO_CODESIGN` on Jenkins), submit it to Microsoft through the Partner
-  Center hardware dashboard (as a `.cab`), and ship the Microsoft-signed package that comes back.
-  That has not been done yet.
+* **Release (attestation signing).** Not done yet. The step is marked *MICROSOFT DRIVER
+  SIGNING* in [`windows/build.ps1`](windows/build.ps1):
+  1. Build with the inMusic EV certificate (`-CertThumbprint`, or `DO_CODESIGN` on Jenkins). This
+     also makes the signed driver `.cab`.
+  2. Submit the `.cab` in Partner Center (Hardware > Submit new hardware, attestation signing for
+     Windows 10 and 11 x64), using the inMusic account with the EV certificate registered.
+  3. Download the signed package and build again with `-SignedDriver <zip>`. The zip and
+     installer then contain Microsoft's signed driver, and work without test signing.
+
+  Steps 2 and 3 are manual. `build.ps1` contains commented-out, untested code that would do them
+  with the Partner Center hardware API, given API credentials. The signature only covers the
+  submitted files, so re-submit whenever the driver changes.
 
 ### First run
 
-1. Unzip the package and run `MpcVirtualDisplay.exe`. A display icon appears in the notification
-   area of the taskbar (it may be in the overflow menu).
-2. Choose **Install Display Driver...** from its menu (left- or right-click the icon) and accept
-   the administrator prompt. This adds an "MPC Virtual Display" device under *Display adapters*.
-   It shows no monitor until an MPC connects. You only do this once; *Uninstall Display Driver...*
-   removes it again.
+1. Run the installer. It installs the driver too, which adds an "MPC Virtual Display" device under
+   *Display adapters* that shows no monitor until an MPC connects. A display icon appears in the
+   notification area of the taskbar (it may be in the overflow menu).
+
+   Or, from the zip: run `MpcVirtualDisplay.exe` and choose **Install Display Driver...** from its
+   menu (left- or right-click the icon), accepting the administrator prompt. You only do this
+   once; *Uninstall Display Driver...* removes it again.
 3. Connect the MPC. A new display appears; use **Arrange Displays...** to position it.
 
 Windows remembers the arrangement for each MPC (by its USB serial number).
@@ -183,7 +210,7 @@ in the menu turns this off.
 * **Protected content** (for example HDCP video) cannot be captured, so it shows as black.
 * **Untested on hardware** as of 2026-11-21. macOS: built and signed, not yet run against a device.
   Windows: the app compiles and links (checked with MinGW against a stand-in SDK import library);
-  the driver, `build.ps1` and the Jenkins pipeline have not been built or run yet, because no
+  the driver, `build.ps1`, the installer and the Jenkins pipeline have not been built or run yet, because no
   Windows machine with the WDK was available. The first Jenkins run will be their first build.
 
 ### Continuous integration
@@ -193,7 +220,7 @@ in the menu turns this off.
 | Stage | Agent | Does |
 | --- | --- | --- |
 | macOS | `cam-mac && xcode_<version>` | `macos/build.sh`, then zips the app |
-| Windows | `WINDOWS_LABEL` (default `cam-windows`) | `windows\build.ps1` after `vcvars64.bat` |
+| Windows | `WINDOWS_LABEL` (default `cam-windows`) | `windows\build.ps1` after `vcvars64.bat`; archives the zip, installer and (signed) driver `.cab` |
 
 Each stage copies the SDK zip from the job that builds it (ACVS
 `build/Jenkins/RemoteScreenSDK.jenkinsfile`; parameter `SDK_JOB`, default `RemoteScreenSDK`; its
@@ -204,8 +231,9 @@ last successful build unless `SDK_BUILD` names one). Setup:
 * Jenkins needs the **Copy Artifact** plugin, and the SDK job must allow this job to copy its
   artifacts (in the SDK job's configuration, or `copyArtifactPermission` in its Jenkinsfile).
 * The SDK job must be run with `BUILD_WINDOWS` ticked for the Windows stage to work.
-* The Windows node needs Visual Studio 2022 **and the WDK** installed. The SDK job's nodes have
-  Visual Studio; whether they have the WDK is not known yet.
+* The Windows node needs Visual Studio 2022, **the WDK** and Inno Setup 6 installed (Jenkins
+  requires the installer, so a node without Inno Setup fails the build). The MPC build uses Visual
+  Studio and Inno Setup 6 on its Windows nodes; whether they have the WDK is not known yet.
 * `DO_CODESIGN` signs with the inMusic certificates, as the SDK job does (macOS Developer ID;
   Windows via the node's `SIGNTOOLPATH`). The macOS app is not notarised yet.
 
@@ -226,5 +254,6 @@ last successful build unless `SDK_BUILD` names one). Setup:
 | `windows/driver/` | The IddCx driver: `Driver.cpp`, INF, WDK project |
 | `windows/shared/MpcVirtualDisplayProtocol.h` | App/driver protocol: interface GUID, IOCTLs, EDID |
 | `windows/CMakeLists.txt` | Builds the app |
-| `windows/build.ps1` | Builds app + driver, signs, zips |
+| `windows/installer/MpcVirtualDisplay.iss` | Inno Setup installer: app, driver install/uninstall |
+| `windows/build.ps1` | Builds app + driver, signs, zips, builds the installer; the driver signing step |
 | `ci/Jenkinsfile` | Jenkins pipeline for both platforms |

@@ -12,7 +12,9 @@
 //   MpcVirtualDisplay.exe --install-driver   (elevated) installs driver\MpcVirtualDisplay.inf
 //   MpcVirtualDisplay.exe --uninstall-driver (elevated) removes the driver
 //
-// The tray menu runs the last two through a UAC prompt.
+// The tray menu runs the last two through a UAC prompt. The installer runs them
+// with --quiet added (no message box); the exit code is 0 for success, 3010
+// (ERROR_SUCCESS_REBOOT_REQUIRED) for success that needs a restart, else 1.
 
 #include "DisplayDriver.h"
 #include "ScreenLink.h"
@@ -342,7 +344,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
 //------------------------------------------------------------------------------
 
-int runDriverCommand(const std::wstring &command)
+int runDriverCommand(const std::wstring &command, bool quiet)
 {
     std::wstring message;
     int code;
@@ -351,7 +353,8 @@ int runDriverCommand(const std::wstring &command)
     else
         code = DisplayDriver::uninstall(message);
 
-    MessageBoxW(nullptr, message.c_str(), kAppName, code == 0 ? MB_ICONINFORMATION : MB_ICONERROR);
+    if (!quiet)
+        MessageBoxW(nullptr, message.c_str(), kAppName, code == 1 ? MB_ICONERROR : MB_ICONINFORMATION);
     return code;
 }
 
@@ -366,9 +369,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const std::wstring command = argc > 1 ? argv[1] : L"";
+    const bool quiet = argc > 2 && std::wstring(argv[2]) == L"--quiet";
     LocalFree(argv);
     if (command == L"--install-driver" || command == L"--uninstall-driver")
-        return runDriverCommand(command);
+        return runDriverCommand(command, quiet);
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kInstanceMutex);
     if (GetLastError() == ERROR_ALREADY_EXISTS)

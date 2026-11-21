@@ -50,7 +50,8 @@ public:
 
     /// Installs or uninstalls the driver. Must run elevated: main.cpp relaunches
     /// the app as administrator with --install-driver / --uninstall-driver.
-    /// `infPath` is the driver's MpcVirtualDisplay.inf. Returns a process exit code.
+    /// `infPath` is the driver's MpcVirtualDisplay.inf. Returns a process exit code:
+    /// 0, ERROR_SUCCESS_REBOOT_REQUIRED (3010; done, but Windows must restart), or 1.
     static int install(const std::wstring &infPath, std::wstring &message);
     static int uninstall(std::wstring &message);
 

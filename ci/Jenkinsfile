@@ -7,8 +7,10 @@
 //            ACVS build/Jenkins/RemoteScreenSDK.jenkinsfile. The Windows
 //            build needs an SDK zip built with BUILD_WINDOWS ticked.
 //   macOS    macos/build.sh -> "MPC Virtual Display.app", zipped.
-//   Windows  windows/build.ps1 -> app + IddCx display driver, zipped. Needs
-//            Visual Studio 2022 and the Windows Driver Kit on the node.
+//   Windows  windows/build.ps1 -> app + IddCx display driver: a zip and an
+//            Inno Setup installer (with DO_CODESIGN, also the driver CAB to
+//            submit to Microsoft for attestation signing). Needs Visual
+//            Studio 2022, the Windows Driver Kit and Inno Setup 6 on the node.
 //
 // Job setup: "Pipeline script from SCM" pointing at this repository, script
 // path ci/Jenkinsfile. See "Continuous integration" in README.md.
@@ -90,7 +92,7 @@ pipeline
         string(
             name: 'WINDOWS_LABEL',
             defaultValue: 'cam-windows',
-            description: 'Node label for the Windows build (needs Visual Studio 2022 and the WDK)'
+            description: 'Node label for the Windows build (needs Visual Studio 2022, the WDK and Inno Setup 6)'
         )
 
         booleanParam(
@@ -200,10 +202,11 @@ pipeline
                             )
 
                             if exist dist rmdir /s /q dist
-                            powershell -NoProfile -ExecutionPolicy Bypass -File windows\\build.ps1 -Sdk "%SDK_ZIP%" -OutDir "%WORKSPACE%\\dist" -BuildNumber %BUILD_NUMBER% %SIGN_ARGS% || exit /b 1
+                            powershell -NoProfile -ExecutionPolicy Bypass -File windows\\build.ps1 -Sdk "%SDK_ZIP%" -OutDir "%WORKSPACE%\\dist" -BuildNumber %BUILD_NUMBER% -Installer Yes %SIGN_ARGS% || exit /b 1
                         """)
 
-                        archiveArtifacts(artifacts: 'dist/*.zip', fingerprint: true)
+                        // The zip, the installer and (signed builds) the driver CAB for Microsoft.
+                        archiveArtifacts(artifacts: 'dist/*.zip, dist/*.exe, dist/*.cab', fingerprint: true)
                     }
                 }
             }

@@ -364,7 +364,7 @@ int DisplayDriver::install(const std::wstring &infPath, std::wstring &message)
 
     message = rebootRequired ? L"The display driver is installed. Restart Windows to finish."
                              : L"The display driver is installed.";
-    return 0;
+    return rebootRequired ? ERROR_SUCCESS_REBOOT_REQUIRED : 0;
 }
 
 int DisplayDriver::uninstall(std::wstring &message)
@@ -410,5 +410,7 @@ int DisplayDriver::uninstall(std::wstring &message)
     else
         message = rebootRequired ? L"The display driver is removed. Restart Windows to finish."
                                  : L"The display driver is removed.";
-    return failed ? 1 : 0;
+    if (failed)
+        return 1;
+    return rebootRequired ? ERROR_SUCCESS_REBOOT_REQUIRED : 0;
 }
