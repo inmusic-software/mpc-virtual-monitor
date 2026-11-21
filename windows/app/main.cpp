@@ -36,6 +36,7 @@ namespace
 const wchar_t kAppName[] = L"MPC Virtual Display";
 const wchar_t kWindowClass[] = L"MpcVirtualDisplayTray";
 const wchar_t kInstanceMutex[] = L"Local\\MpcVirtualDisplay.SingleInstance";
+constexpr int kAppIconId = 1; // MpcVirtualDisplay.rc
 
 constexpr UINT kTrayMessage = WM_APP + 10;
 constexpr UINT kDriverToolFinished = WM_APP + 11; ///< wParam: exit code
@@ -87,49 +88,11 @@ std::wstring widen(const char *text)
 // Tray icon
 
 /// A small display glyph, drawn at the size the notification area wants.
-HICON createTrayIcon()
+// The tray icon: the app's icon (MpcVirtualDisplay.rc), at the small icon size.
+HICON loadTrayIcon(HINSTANCE instance)
 {
-    const int s = GetSystemMetrics(SM_CXSMICON);
-    std::vector<uint32_t> pixels((size_t) s * s, 0);
-
-    auto fill = [&](int x0, int y0, int x1, int y1, uint32_t argb) {
-        for (int y = y0; y < y1; ++y)
-            for (int x = x0; x < x1; ++x)
-                if (x >= 0 && y >= 0 && x < s && y < s)
-                    pixels[(size_t) y * s + x] = argb;
-    };
-
-    const int t = s >= 24 ? 2 : 1; // Outline thickness
-    const int screenBottom = s * 11 / 16;
-    fill(0, s / 8, s, screenBottom, 0xff202020);                       // Bezel
-    fill(t, s / 8 + t, s - t, screenBottom - t, 0xff3a7bd5);           // Screen
-    fill(s / 2 - t, screenBottom, s / 2 + t, s - 2 * t, 0xff202020);   // Neck
-    fill(s / 4, s - 2 * t, s - s / 4, s, 0xff202020);                  // Foot
-
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
-    bmi.bmiHeader.biWidth = s;
-    bmi.bmiHeader.biHeight = -s; // Top-down
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *bits = nullptr;
-    HDC dc = GetDC(nullptr);
-    HBITMAP color = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, dc);
-    if (!color)
-        return LoadIconW(nullptr, IDI_APPLICATION);
-    memcpy(bits, pixels.data(), pixels.size() * 4);
-
-    HBITMAP mask = CreateBitmap(s, s, 1, 1, nullptr);
-    ICONINFO info = {};
-    info.fIcon = TRUE;
-    info.hbmColor = color;
-    info.hbmMask = mask;
-    HICON icon = CreateIconIndirect(&info);
-    DeleteObject(color);
-    DeleteObject(mask);
+    HICON icon = (HICON) LoadImageW(instance, MAKEINTRESOURCEW(kAppIconId), IMAGE_ICON,
+                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     return icon ? icon : LoadIconW(nullptr, IDI_APPLICATION);
 }
 
@@ -398,7 +361,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return 1;
 
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    g_icon = createTrayIcon();
+    g_icon = loadTrayIcon(instance);
 
     g_link = std::make_unique<ScreenLink>(window);
     g_link->statusChanged = [window] { updateTray(window, NIM_MODIFY); };

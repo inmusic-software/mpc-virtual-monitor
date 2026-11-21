@@ -6,6 +6,11 @@
 
 #include <winver.h>
 
+// The app icon (Explorer, the tray, the installer's entries): the same as the
+// Remote Screen Viewer app's (remote-screen/assets/MPC_Remote.ico). ID 1, the
+// lowest, makes it the exe's icon; main.cpp loads it as kAppIconId.
+1 ICON "AppIcon.ico"
+
 #ifndef MPCVD_VERSION_RC
 #define MPCVD_VERSION_RC 0,1,0,0
 #endif

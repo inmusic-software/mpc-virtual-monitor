@@ -80,6 +80,7 @@ OutputBaseFilename={#OutputBaseFilename}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\app\AppIcon.ico
 
 #ifdef Sign
 ; build.ps1 defines the "mpcvd" sign tool (ISCC /S) when given -CertThumbprint.

@@ -246,6 +246,8 @@ last successful build unless `SDK_BUILD` names one). Setup:
 | `macos/src/TouchMouse.m` | Touch gestures to mouse events |
 | `macos/src/CGVirtualDisplayPrivate.h` | Declarations of the private CoreGraphics classes |
 | `macos/build.sh` | Builds and signs the app bundle, embedding the SDK dylibs |
+| `macos/resources/AppIcon.icns` | App icon (the same as the Remote Screen Viewer app's, `remote-screen/assets/MPC_Remote.icns`) |
+| `windows/app/AppIcon.ico` | App, tray and installer icon (the Remote Screen Viewer's, `remote-screen/assets/MPC_Remote.ico`) |
 | `windows/app/main.cpp` | Tray app, menu, elevated driver install/uninstall |
 | `windows/app/ScreenLink.cpp` | SDK events, device lifecycle; ties the pieces below together |
 | `windows/app/DisplayDriver.cpp` | Talks to the driver; finds the monitor; installs the driver |

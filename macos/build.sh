@@ -42,6 +42,7 @@ echo "Using SDK: $SDK"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 cp "$HERE/resources/Info.plist" "$APP/Contents/"
+cp "$HERE/resources/AppIcon.icns" "$APP/Contents/Resources/"  # Same icon as the Remote Screen Viewer app
 
 clang -fobjc-arc -fmodules -O2 -Wall -Wextra -Wno-unused-parameter \
       -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
