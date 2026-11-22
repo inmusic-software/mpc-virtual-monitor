@@ -54,16 +54,22 @@ macos/build.sh <path to SDK folder or zip>      # or a specific SDK
 open "macos/build/MPC Virtual Display.app"
 ```
 
-Universal (Apple silicon and Intel), macOS 13 or later. Set `CODESIGN_IDENTITY` to sign with a real
-identity; by default the app is ad-hoc signed.
+Universal (Apple silicon and Intel), macOS 13 or later. The app is signed with the first of these in
+your keychain: *Developer ID Application: inMusic LLC*, then any *Apple Development* identity, else
+ad-hoc. Set `CODESIGN_IDENTITY` to choose one (a name, its SHA-1, or `-` for ad-hoc).
+
+macOS ties the permissions below to the signature. With a real identity they survive rebuilds. An
+ad-hoc signature changes with every build, so macOS asks again each time, even though System
+Settings still shows the permission switched on (for the previous build).
 
 ### First run
 
 1. Launch the app. A display icon appears in the menu bar.
 2. Grant **Screen Recording** (to capture the virtual display) and **Accessibility** (to turn
-   touches into mouse events) in System Settings > Privacy & Security, then relaunch. With the
-   default ad-hoc signature macOS asks again after every rebuild; sign with a real identity to
-   avoid that.
+   touches into mouse events) in System Settings > Privacy & Security, then relaunch. If macOS
+   keeps asking although the permission is on, the signature has changed (see *Build*): remove
+   the app's entries (`tccutil reset ScreenCapture com.inmusicbrands.mpcvirtualdisplay`, and the
+   same with `Accessibility`) and grant them again.
 3. Use *Arrange Displays...* in the menu to position the new display relative to your others.
 
 macOS shows its screen-recording indicator in the menu bar while the display is active. DisplayLink

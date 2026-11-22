@@ -142,6 +142,8 @@ pipeline
                             rm -rf dist macos/build
                             if [ "${params.DO_CODESIGN}" = "true" ]; then
                                 export CODESIGN_IDENTITY="${macCodesignIdentity}"
+                            else
+                                export CODESIGN_IDENTITY=-   # ad-hoc: don't pick up the node's keychain
                             fi
 
                             SDK_ZIP="\$(ls sdk/inmusic-remote-screen-sdk-*.zip | head -1)"
