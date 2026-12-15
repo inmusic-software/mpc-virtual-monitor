@@ -1,6 +1,7 @@
 //==============================================================================
 // Capture.h
-// Copyright 2026 inMusic Brands. All rights reserved.
+// Copyright 2026 inMusic Brands
+// SPDX-License-Identifier: GPL-3.0-or-later
 //==============================================================================
 //
 // Captures the virtual monitor with DXGI Desktop Duplication and sends it to

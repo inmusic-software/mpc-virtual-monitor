@@ -1,6 +1,7 @@
 //==============================================================================
 // ScreenLink.h
-// Copyright 2026 inMusic Brands. All rights reserved.
+// Copyright 2026 inMusic Brands
+// SPDX-License-Identifier: GPL-3.0-or-later
 //==============================================================================
 //
 // Presents an MPC (or other Remote Screen SDK device) as an extra Windows

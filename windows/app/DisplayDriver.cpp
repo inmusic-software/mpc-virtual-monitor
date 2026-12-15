@@ -1,6 +1,7 @@
 //==============================================================================
 // DisplayDriver.cpp
-// Copyright 2026 inMusic Brands. All rights reserved.
+// Copyright 2026 inMusic Brands
+// SPDX-License-Identifier: GPL-3.0-or-later
 //==============================================================================
 
 #include "DisplayDriver.h"

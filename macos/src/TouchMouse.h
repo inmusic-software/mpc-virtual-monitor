@@ -1,6 +1,7 @@
 //==============================================================================
 // TouchMouse.h
-// Copyright 2026 inMusic Brands. All rights reserved.
+// Copyright 2026 inMusic Brands
+// SPDX-License-Identifier: GPL-3.0-or-later
 //==============================================================================
 //
 // Turns MPC touches into macOS mouse events. macOS has no public API for

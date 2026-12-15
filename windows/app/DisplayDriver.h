@@ -1,6 +1,7 @@
 //==============================================================================
 // DisplayDriver.h
-// Copyright 2026 inMusic Brands. All rights reserved.
+// Copyright 2026 inMusic Brands
+// SPDX-License-Identifier: GPL-3.0-or-later
 //==============================================================================
 //
 // The app's side of the MPC Virtual Display driver (see
